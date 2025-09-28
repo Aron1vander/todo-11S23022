@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Todo List - UI Terpisah</title>
+
+    <!-- Bootstrap v5.3 (gunakan lokal atau CDN sesuai kebutuhan) -->
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    />
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css"
+      rel="stylesheet"
+    />
+
+    <style>
+      /* Sedikit styling agar input edit dan label pas */
+      .todo-label {
+        cursor: pointer;
+      }
+      .drag-handle {
+        cursor: grab;
+      }
+      .list-group-item .btn {
+        margin-left: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container mt-5">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h1 class="mb-0">Todo List</h1>
+        <a href="/" class="btn btn-outline-secondary">Kembali</a>
+      </div>
+
+      <div class="card mb-3">
+        <div class="card-body">
+          <form id="formData" class="row g-2 align-items-center">
+            <div class="col-sm">
+              <label for="todoInput" class="form-label visually-hidden"
+                >Todo</label
+              >
+              <input
+                id="todoInput"
+                name="todo"
+                type="text"
+                class="form-control"
+                placeholder="Apa rencana kamu selanjutnya?"
+                autocomplete="off"
+              />
+            </div>
+            <div class="col-auto">
+              <button type="submit" class="btn btn-primary" id="btnAdd">
+                <i class="bi bi-plus"></i> Tambah
+              </button>
+            </div>
+            <div class="col-12 col-md-4 ms-md-auto">
+              <input
+                id="searchInput"
+                class="form-control"
+                placeholder="Cari todo..."
+              />
+            </div>
+          </form>
+
+          <div class="mt-3 d-flex gap-2">
+            <div class="btn-group" role="group" aria-label="filter">
+              <button
+                type="button"
+                class="btn btn-outline-primary"
+                data-filter="all"
+              >
+                Semua
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline-primary"
+                data-filter="active"
+              >
+                Belum Selesai
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline-primary"
+                data-filter="completed"
+              >
+                Selesai
+              </button>
+            </div>
+            <div class="form-check form-switch ms-2">
+              <input
+                class="form-check-input"
+                type="checkbox"
+                id="showDragHandle"
+              />
+              <label class="form-check-label" for="showDragHandle"
+                >Tampilkan pegangan drag</label
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <ul class="list-group" id="todoList" aria-live="polite"></ul>
+
+      <div class="text-muted mt-3">
+        * Drag &amp; drop untuk mengurutkan. Urutan disimpan otomatis.
+      </div>
+    </div>
+
+    <!-- SortableJS CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
+    <script>
+      // Data
+      let todos = [];
+      let filter = "all"; // all | active | completed
+      let searchTerm = "";
+
+      // Helpers: persist
+      function saveTodos() {
+        localStorage.setItem("todos", JSON.stringify(todos));
+      }
+
+      function loadTodos() {
+        const s = localStorage.getItem("todos");
+        if (s) todos = JSON.parse(s);
+      }
+
+      // Render sesuai filter + search
+      function renderTodos() {
+        const list = document.getElementById("todoList");
+        list.innerHTML = "";
+
+        // Filter + search
+        const items = todos.filter((t) => {
+          if (filter === "active" && t.completed) return false;
+          if (filter === "completed" && !t.completed) return false;
+          if (!searchTerm) return true;
+          return t.todo.toLowerCase().includes(searchTerm.toLowerCase());
+        });
+
+        items.forEach((item, index) => {
+          // create li
+          const li = document.createElement("li");
+          li.className = "list-group-item d-flex align-items-center";
+          li.dataset.id = item.id; // untuk rekonsturksi urutan
+
+          // left: drag handle
+          const handle = document.createElement("span");
+          handle.className = "drag-handle me-2";
+          handle.title = "Drag untuk mengurutkan";
+          handle.innerHTML = '<i class="bi bi-grip-vertical"></i>';
+          li.appendChild(handle);
+
+          // center: checkbox + label / edit input
+          const center = document.createElement("div");
+          center.className = "flex-fill d-flex align-items-center";
+
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.className = "form-check-input me-2";
+          checkbox.checked = item.completed;
+          checkbox.addEventListener("change", () => {
+            item.completed = checkbox.checked;
+            saveTodos();
+            renderTodos();
+          });
+
+          const label = document.createElement("span");
+          label.className = "todo-label flex-fill";
+          label.textContent = item.todo;
+          if (item.completed) label.style.textDecoration = "line-through";
+
+          center.appendChild(checkbox);
+          center.appendChild(label);
+          li.appendChild(center);
+
+          // right: actions (edit, delete)
+          const actions = document.createElement("div");
+
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "btn btn-sm btn-outline-secondary";
+          editBtn.title = "Ubah";
+          editBtn.innerHTML = '<i class="bi bi-pencil"></i>';
+
+          // edit flow (inline)
+          editBtn.addEventListener("click", () => startEdit(item.id));
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-sm btn-outline-danger";
+          delBtn.title = "Hapus";
+          delBtn.innerHTML = '<i class="bi bi-trash"></i>';
+          delBtn.addEventListener("click", () => {
+            const idx = todos.findIndex((t) => t.id === item.id);
+            if (idx > -1) {
+              todos.splice(idx, 1);
+              saveTodos();
+              renderTodos();
+            }
+          });
+
+          actions.appendChild(editBtn);
+          actions.appendChild(delBtn);
+          li.appendChild(actions);
+
+          list.appendChild(li);
+        });
+
+        // Toggle drag handle visibility
+        const show = document.getElementById("showDragHandle").checked;
+        document
+          .querySelectorAll(".drag-handle")
+          .forEach((h) => (h.style.visibility = show ? "visible" : "hidden"));
+      }
+
+      // Edit flow: replace label with input + save/cancel
+      function startEdit(id) {
+        const li = document.querySelector(`li[data-id='${id}']`);
+        if (!li) return;
+        const item = todos.find((t) => t.id === id);
+        const center = li.querySelector(".flex-fill");
+        center.innerHTML = "";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.className = "form-check-input me-2";
+        checkbox.checked = item.completed;
+        checkbox.addEventListener(
+          "change",
+          () => (item.completed = checkbox.checked)
+        );
+
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "form-control me-2";
+        input.value = item.todo;
+
+        center.appendChild(checkbox);
+        center.appendChild(input);
+
+        // replace actions with save/cancel
+        const actions = li.querySelector("div:last-child");
+        actions.innerHTML = "";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "btn btn-sm btn-primary";
+        saveBtn.innerHTML = '<i class="bi bi-check-lg"></i>';
+        saveBtn.addEventListener("click", () => {
+          const newTitle = input.value.trim();
+          if (!newTitle) {
+            alert("Judul todo tidak boleh kosong");
+            return;
+          }
+          // validasi unik (kecuali pada todo yang sedang diedit)
+          const dup = todos.some(
+            (t) =>
+              t.id !== item.id &&
+              t.todo.toLowerCase() === newTitle.toLowerCase()
+          );
+          if (dup) {
+            alert("Sudah ada todo dengan judul yang sama");
+            return;
+          }
+          item.todo = newTitle;
+          item.completed = checkbox.checked;
+          saveTodos();
+          renderTodos();
+        });
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-sm btn-outline-secondary ms-1";
+        cancelBtn.innerHTML = '<i class="bi bi-x-lg"></i>';
+        cancelBtn.addEventListener("click", () => renderTodos());
+
+        actions.appendChild(saveBtn);
+        actions.appendChild(cancelBtn);
+      }
+
+      // Add todo
+      function addTodo(title) {
+        const trimmed = title.trim();
+        if (!trimmed) {
+          alert("Todo tidak boleh kosong");
+          return false;
+        }
+        // unique title validation
+        const exists = todos.some(
+          (t) => t.todo.toLowerCase() === trimmed.toLowerCase()
+        );
+        if (exists) {
+          alert("Sudah ada todo dengan judul yang sama");
+          return false;
+        }
+        const newItem = {
+          id: cryptoRandomId(),
+          todo: trimmed,
+          completed: false,
+        };
+        // simpan di awal agar tampil paling atas
+        todos.unshift(newItem);
+        saveTodos();
+        renderTodos();
+        return true;
+      }
+
+      // small id generator
+      function cryptoRandomId() {
+        return "id-" + Math.random().toString(36).slice(2, 10);
+      }
+
+      // Inisialisasi Sortable
+      let sortable = null;
+      function initSortable() {
+        const el = document.getElementById("todoList");
+        if (sortable) sortable.destroy();
+        sortable = Sortable.create(el, {
+          handle: ".drag-handle",
+          animation: 150,
+          onEnd: () => {
+            // reconstruct todos based on DOM order
+            const ids = Array.from(el.children).map((li) => li.dataset.id);
+            const newOrder = [];
+            ids.forEach((id) => {
+              const t = todos.find((x) => x.id === id);
+              if (t) newOrder.push(t);
+            });
+            todos = newOrder;
+            saveTodos();
+            renderTodos();
+          },
+        });
+      }
+
+      // Event wiring
+      document.addEventListener("DOMContentLoaded", () => {
+        loadTodos();
+
+        // set default show drag handle: true
+        document.getElementById("showDragHandle").checked = true;
+
+        // DOM refs
+        const form = document.getElementById("formData");
+        const todoInput = document.getElementById("todoInput");
+        const search = document.getElementById("searchInput");
+
+        // filter buttons
+        document.querySelectorAll("[data-filter]").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            document
+              .querySelectorAll("[data-filter]")
+              .forEach((b) => b.classList.remove("active"));
+            e.currentTarget.classList.add("active");
+            filter = e.currentTarget.dataset.filter;
+            renderTodos();
+          });
+        });
+        // set 'Semua' active by default
+        document.querySelector('[data-filter="all"]').classList.add("active");
+
+        form.addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          const value = todoInput.value;
+          if (addTodo(value)) todoInput.value = "";
+        });
+
+        search.addEventListener("input", (e) => {
+          searchTerm = e.target.value;
+          renderTodos();
+        });
+
+        document
+          .getElementById("showDragHandle")
+          .addEventListener("change", () => renderTodos());
+
+        // init sortable & render
+        initSortable();
+        renderTodos();
+      });
+
+      // Save before unload as safety
+      window.addEventListener("beforeunload", () => saveTodos());
+    </script>
+  </body>
+</html>
